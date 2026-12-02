@@ -1,3 +1,24 @@
+## 0.2.2 – Live-validierte Part-Design-Korrekturen (03.10.2026)
+
+Alle Punkte wurden gegen ein laufendes CATIA V5 gemessen (Volumen-Nachweis), 43 Offline-Tests bestanden.
+
+### Behoben
+- `catia_fillet`, `catia_chamfer`, `catia_shell`, `catia_draft`: übergaben ein Feature statt einer Referenz auf Kante bzw. Fläche; Chamfer, Draft und Shell hatten zudem falsche Argumentzahlen. Alle nutzen jetzt explizit gewählte Kanten/Flächen.
+- `catia_hole`: `Diameter` wurde als Zahl statt über `.Value` gesetzt (Typenkonflikt), der Boden war ein Kegel; jetzt flacher Boden, Position über `position` oder Skizzenpunkt.
+- `catia_rect_pattern`, `catia_circ_pattern`: übergaben Python-Objekte statt COM-Objekten und fehlende Richtungs-/Achsreferenzen; jetzt explizite Weltachsen.
+- `catia_mirror`: `feature_name` wurde ignoriert und wird jetzt abgelehnt (CATIA spiegelt den ganzen Körper).
+- `catia_list_edges` liefert Kanten (Suchtyp `Topology.CGMEdge`), neu `catia_list_faces`.
+- Out-Arrays (`GetCOG`, `GetPlane`, `GetAbsoluteAxisData` ...) über VBScript/`SystemService.Evaluate`; behebt `catia_get_inertia` (Trägheit) und `catia_get_bounding_box`.
+
+### Geändert
+- Skizzen sind immer vollständig bemaßt: Bogen (Mittelpunkt, Radius, je eine Koordinate von Start/Ende), Punkt und Spline (alle Punkte, schließende Linie) bekommen treibende Bemaßungen. `constrain=false` wird abgelehnt. `catia_close_sketch` meldet `fully_dimensioned` (nur "by construction", CATIA liefert keinen Freiheitsgrad-Zähler).
+- Fillet/Chamfer/Shell/Draft verlangen eine explizite Auswahl und raten kein Ziel mehr.
+- Nicht unterstützt und abgelehnt statt ignoriert: Bohrungstypen außer `simple`, Gewinde, `feature_name` bei Mirror.
+
+## 0.2.1 – experimentelle Nutzerüberarbeitung
+
+Siehe AENDERUNGEN.md und START_HIER.md. 32 Offline-Tests bestanden; CATIA-/MCP-Livetest ausstehend.
+
 # Changelog
 
 All notable changes to this project are documented here.

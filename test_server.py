@@ -36,7 +36,11 @@ def test_tool_definitions():
     from catia_mcp.tools.export import ExportTools
 
     conn = CATIAConnection()
+    from catia_mcp.tools.editing import EditingTools
+    from catia_mcp.tools.scripting import ScriptTools
     modules = {
+        "Editing": EditingTools(conn),
+        "Scripting": ScriptTools(conn),
         "Document": DocumentTools(conn),
         "Sketcher": SketcherTools(conn),
         "Part Design": PartDesignTools(conn),

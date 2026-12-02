@@ -10,6 +10,8 @@ import json
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection
+from catia_mcp.reliability import CADFailure, resolve, same, com_type, items
+import math
 
 # Plane name mapping
 PLANE_MAP = {
@@ -29,7 +31,7 @@ class SketcherTools:
         self._active_factory: Any | None = None
 
     def get_tool_definitions(self) -> list[dict[str, Any]]:
-        return [
+        definitions = [
             {
                 "name": "catia_create_sketch",
                 "description": (
@@ -228,259 +230,318 @@ class SketcherTools:
             },
         ]
 
-    def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
-        match tool_name:
-            case "catia_create_sketch":
-                return self._create_sketch(arguments.get("plane", "xy"))
-            case "catia_close_sketch":
-                return self._close_sketch()
-            case "catia_sketch_line":
-                return self._draw_line(
-                    arguments["x1"], arguments["y1"],
-                    arguments["x2"], arguments["y2"],
-                )
-            case "catia_sketch_rectangle":
-                return self._draw_rectangle(
-                    arguments["x1"], arguments["y1"],
-                    arguments["x2"], arguments["y2"],
-                )
-            case "catia_sketch_centered_rectangle":
-                return self._draw_centered_rectangle(
-                    arguments.get("cx", 0), arguments.get("cy", 0),
-                    arguments["width"], arguments["height"],
-                )
-            case "catia_sketch_circle":
-                return self._draw_circle(
-                    arguments.get("cx", 0), arguments.get("cy", 0),
-                    arguments["radius"],
-                )
-            case "catia_sketch_arc":
-                return self._draw_arc(
-                    arguments["cx"], arguments["cy"], arguments["radius"],
-                    arguments["start_angle"], arguments["end_angle"],
-                )
-            case "catia_sketch_spline":
-                return self._draw_spline(
-                    arguments["points"], arguments.get("closed", False),
-                )
-            case "catia_sketch_point":
-                return self._draw_point(arguments["x"], arguments["y"])
-            case "catia_sketch_constraint":
-                return self._add_constraint(arguments)
-            case "catia_sketch_get_geometry":
-                return self._get_geometry()
-            case _:
-                raise ValueError(f"Unknown sketcher tool: {tool_name}")
+        for d in definitions:
+            props = d['inputSchema']['properties']
+            if d['name'] == 'catia_create_sketch':
+                props['plane'].pop('enum', None)
+                props['plane']['description'] = 'xy/yz/zx, exact unique datum-plane name, or @selected_face (exactly one planar face selected in CATIA, consumed immediately).'
+            if d['name'] in ('catia_sketch_line','catia_sketch_rectangle','catia_sketch_centered_rectangle','catia_sketch_circle'):
+                props['constrain'] = {'type':'boolean','default':True,'enum':[True],'description':'Always true: geometry is created fully dimensioned; false is rejected.'}
+                d['description'] += ' Always created fully dimensioned (driving constraints). Solver DOF is reported as unknown when unavailable.'
+            if d['name'] == 'catia_sketch_line':
+                props['construction'] = {'type':'boolean','default':False}
+            if d['name'] == 'catia_sketch_constraint':
+                for n in (1,2):
+                    props[f'element{n}'] = {'type':'string','description':'Exact geometry name, @h, @v, @origin, or Name.start / Name.end / Name.center'}
+                props['type']['enum'].extend(['length','midpoint'])
+        def extra(name, desc, props, required=()):
+            return {'name':name,'description':desc,'inputSchema':{'type':'object','properties':props,'required':list(required)}}
+        definitions += [
+            extra('catia_set_sketch_constraint','Change an existing driving dimension in the open sketch; use returned constraint name.',{'name':{'type':'string'},'value':{'type':'number','minimum':0}},['name','value']),
+            extra('catia_edit_sketch','Open an existing sketch by exact unique name.',{'name':{'type':'string'}},['name']),
+            extra('catia_sketch_status','Evaluate constraints. Satisfied constraints do not prove zero remaining DOF.',{}),
+            extra('catia_sketch_axis','Mark a named existing straight sketch line as construction and revolution centerline.',{'name':{'type':'string'}},['name']),
+            extra('catia_sketch_slot','Create a horizontal capsule slot with coincident endpoints and driving coordinate/radius dimensions. length is total overall length.', {k:{'type':'number'} for k in ('cx','cy','length','width')},['cx','cy','length','width']),
+        ]
+        return definitions
 
-    def _ensure_sketch_open(self) -> None:
+    def execute(self, tool_name, a):
+        if tool_name == 'catia_create_sketch':
+            return self._create_sketch(a.get('plane','xy'))
+        if tool_name == 'catia_edit_sketch':
+            return self._edit_sketch(a['name'])
+        if tool_name == 'catia_close_sketch':
+            return self._close_sketch()
+        self._ensure_sketch_open()
+        f = self._active_factory
+        constrain = a.get('constrain', True)
+        if not constrain:
+            raise CADFailure('UNCONSTRAINED_NOT_ALLOWED',
+                             'Sketch geometry is always created fully dimensioned; constrain=false is not supported.')
+        if tool_name == 'catia_sketch_line':
+            x1,y1,x2,y2 = [a[k] for k in ('x1','y1','x2','y2')]
+            if math.hypot(x2-x1,y2-y1) <= 1e-9:
+                raise ValueError('Line endpoints must be different.')
+            line = f.CreateLine(x1,y1,x2,y2)
+            line.Construction = a.get('construction',False)
+            if constrain:
+                self._position(line.StartPoint,x1,y1)
+                self._position(line.EndPoint,x2,y2)
+            return self._created([line])
+        if tool_name in ('catia_sketch_rectangle','catia_sketch_centered_rectangle'):
+            if tool_name.endswith('centered_rectangle'):
+                w,h = a['width'],a['height']
+                if min(w,h) <= 0: raise ValueError('Width and height must be positive.')
+                cx,cy = a.get('cx',0),a.get('cy',0)
+                x1,y1,x2,y2 = cx-w/2,cy-h/2,cx+w/2,cy+h/2
+            else:
+                x1,y1,x2,y2 = [a[k] for k in ('x1','y1','x2','y2')]
+            if x1 == x2 or y1 == y2: raise ValueError('Rectangle must have nonzero width and height.')
+            x1,x2 = sorted((x1,x2)); y1,y2 = sorted((y1,y2))
+            lines = [f.CreateLine(x1,y1,x2,y1),f.CreateLine(x2,y1,x2,y2),f.CreateLine(x2,y2,x1,y2),f.CreateLine(x1,y2,x1,y1)]
+            if constrain:
+                for i,line in enumerate(lines):
+                    self._constraint('horizontal' if i%2==0 else 'vertical',line)
+                    self._constraint('coincidence',line.EndPoint,lines[(i+1)%4].StartPoint)
+                self._constraint('length',lines[0],value=x2-x1)
+                self._constraint('length',lines[1],value=y2-y1)
+                if tool_name.endswith('centered_rectangle'):
+                    diagonal=f.CreateLine(x1,y1,x2,y2);diagonal.Construction=True
+                    center=f.CreatePoint(cx,cy)
+                    self._constraint('coincidence',diagonal.StartPoint,lines[0].StartPoint)
+                    self._constraint('coincidence',diagonal.EndPoint,lines[2].StartPoint)
+                    self._constraint('midpoint',center,diagonal)
+                    self._position(center,cx,cy)
+                    lines.extend([diagonal,center])
+                else:
+                    self._position(lines[0].StartPoint,x1,y1)
+            return self._created(lines)
+        if tool_name == 'catia_sketch_circle':
+            cx,cy,r = a.get('cx',0),a.get('cy',0),a['radius']
+            if r <= 0: raise ValueError('Radius must be positive.')
+            circle = f.CreateClosedCircle(cx,cy,r)
+            center = f.CreatePoint(cx,cy)
+            circle.CenterPoint = center
+            if constrain:
+                self._constraint('radius',circle,value=r)
+                self._position(center,cx,cy)
+            return self._created([circle,center])
+        if tool_name == 'catia_sketch_arc':
+            cx,cy,r = a['cx'],a['cy'],a['radius']
+            if r <= 0: raise ValueError('Radius must be positive.')
+            start,end = math.radians(a['start_angle']),math.radians(a['end_angle'])
+            if abs((end-start)%(2*math.pi)) < 1e-9: raise ValueError('start_angle and end_angle must differ.')
+            arc = f.CreateCircle(cx,cy,r,start,end)
+            center = f.CreatePoint(cx,cy)
+            arc.CenterPoint = center
+            # Arc DOF = 5: center (2), radius (1) and one coordinate each of start and end point.
+            # The coordinate with the larger sensitivity to the angle is dimensioned, avoiding singular
+            # cases such as dimensioning x of a point at 0 degrees.
+            self._position(center,cx,cy)
+            self._constraint('radius',arc,value=r)
+            for point,angle in ((arc.StartPoint,start),(arc.EndPoint,end)):
+                px,py = cx+r*math.cos(angle),cy+r*math.sin(angle)
+                if abs(math.cos(angle)) >= abs(math.sin(angle)): self._position_axis(point,py,'y')
+                else: self._position_axis(point,px,'x')
+            return self._created([arc,center])
+        if tool_name == 'catia_sketch_point':
+            point = f.CreatePoint(a['x'],a['y'])
+            self._position(point,a['x'],a['y'])
+            return self._created([point])
+        if tool_name == 'catia_sketch_spline':
+            if len(a['points']) < 2: raise ValueError('A spline needs at least two points.')
+            pts = [f.CreatePoint(*p) for p in a['points']]
+            spline = f.CreateSpline(tuple(pts))
+            created = [spline]
+            for point,(x,y) in zip(pts,a['points']):
+                self._position(point,x,y)
+            if a.get('closed'):
+                closing = f.CreateLine(*a['points'][-1],*a['points'][0])
+                self._constraint('coincidence',closing.StartPoint,pts[-1])
+                self._constraint('coincidence',closing.EndPoint,pts[0])
+                created.append(closing)
+            return self._created(created)
+        if tool_name == 'catia_sketch_constraint':
+            typ = a['type']
+            e1 = self._element(a.get('element1',a.get('geometry_index_1')))
+            selector2 = a.get('element2',a.get('geometry_index_2'))
+            e2 = self._element(selector2) if selector2 is not None else None
+            c = self._constraint(typ,e1,e2,a.get('value'))
+            return {'constraint':c.Name,'status':self._status()}
+        if tool_name == 'catia_sketch_get_geometry':
+            out = []
+            for i,e in enumerate(items(self._active_sketch.GeometricElements),1):
+                entry = {'index':i,'name':e.Name,'type':com_type(e)}
+                entry['references'] = [e.Name]
+                for suffix,attr in [('start','StartPoint'),('end','EndPoint'),('center','CenterPoint')]:
+                    try:
+                        if getattr(e,attr) is not None: entry['references'].append(e.Name+'.'+suffix)
+                    except Exception: pass
+                out.append(entry)
+            return {'sketch':self._active_sketch.Name,'geometry':out,'axis_references':['@h','@v','@origin'], 'note':'The absolute-axis container itself is not a constrainable element.'}
+        if tool_name == 'catia_set_sketch_constraint':
+            c=self._active_sketch.Constraints.Item(a['name'])
+            old=c.Dimension.Value
+            c.Dimension.Value=a['value']
+            status=self._status()
+            if not status['all_constraints_satisfied']:
+                c.Dimension.Value=old
+                restored=self._status()
+                raise CADFailure('CONSTRAINTS_UNSATISFIED','Dimension change failed; old value restored.',status=status,restored_status=restored)
+            return {'constraint':c.Name,'value':c.Dimension.Value,'status':status}
+        if tool_name == 'catia_sketch_status': return self._status()
+        if tool_name == 'catia_sketch_axis':
+            line = self._element(a['name'])
+            if not com_type(line).lower().endswith('line2d'): raise ValueError('Axis must be a straight line.')
+            line.Construction = True
+            self._active_sketch.CenterLine = line
+            return {'sketch':self._active_sketch.Name,'axis':line.Name}
+        if tool_name == 'catia_sketch_slot': return self._slot(a)
+        raise ValueError(tool_name)
+
+    def _ensure_sketch_open(self):
         if self._active_sketch is None:
-            raise RuntimeError(
-                "No active sketch. Use catia_create_sketch first to open a sketch."
-            )
+            raise CADFailure('NO_OPEN_SKETCH','Use catia_create_sketch or catia_edit_sketch first.')
+        if not same(self._document,self.conn.active_document):
+            raise CADFailure('STALE_HANDLE','Active document changed; return to the sketch document before continuing.')
 
-    def _create_sketch(self, plane: str = "xy") -> str:
-        self.conn.ensure_connected()
-        part = self.conn.get_active_part()
-        body = self.conn.get_active_part_body()
-
-        # Get the reference plane
-        origin = part.OriginElements
-        plane_key = plane.lower()
-        if plane_key not in PLANE_MAP:
-            raise ValueError(f"Unknown plane '{plane}'. Use 'xy', 'yz', or 'zx'.")
-
-        plane_attr = PLANE_MAP[plane_key]
-        ref_plane = getattr(origin, plane_attr)
-        ref = part.CreateReferenceFromObject(ref_plane)
-
-        # Create the sketch on the plane
-        sketches = body.Sketches
-        sketch = sketches.Add(ref)
-
-        # Open the sketch for editing
-        self._active_sketch = sketch
+    def _open(self, sketch):
         self._active_factory = sketch.OpenEdition()
+        self._active_sketch = sketch
+        self._document = self.conn.active_document
+        self.conn.editing_sketch = sketch
+        return {'sketch':sketch.Name,'editing':True}
 
-        plane_names = {"xy": "XY (front)", "yz": "YZ (right)", "zx": "ZX (top)"}
-        return f"Sketch created on {plane_names.get(plane_key, plane)} plane. Ready for geometry."
-
-    def _close_sketch(self) -> str:
-        self._ensure_sketch_open()
-        sketch = self._active_sketch
-        sketch.CloseEdition()
-        self.conn.get_active_part().UpdateObject(sketch)
-        self._active_sketch = None
-        self._active_factory = None
-        self.conn.refresh_display()
-        return "Sketch closed. You can now apply Part Design features (pad, pocket, etc.)."
-
-    def _draw_line(self, x1: float, y1: float, x2: float, y2: float) -> str:
-        self._ensure_sketch_open()
-        factory = self._active_factory
-        line = factory.CreateLine(x1, y1, x2, y2)
-        return f"Line created from ({x1}, {y1}) to ({x2}, {y2}) mm"
-
-    def _draw_rectangle(self, x1: float, y1: float, x2: float, y2: float) -> str:
-        self._ensure_sketch_open()
-        factory = self._active_factory
-
-        # Create 4 lines forming a closed rectangle
-        factory.CreateLine(x1, y1, x2, y1)  # bottom
-        factory.CreateLine(x2, y1, x2, y2)  # right
-        factory.CreateLine(x2, y2, x1, y2)  # top
-        factory.CreateLine(x1, y2, x1, y1)  # left
-
-        return (
-            f"Rectangle created from ({x1}, {y1}) to ({x2}, {y2}) mm "
-            f"[{abs(x2-x1):.1f} x {abs(y2-y1):.1f} mm]"
-        )
-
-    def _draw_centered_rectangle(
-        self, cx: float, cy: float, width: float, height: float
-    ) -> str:
-        hw, hh = width / 2, height / 2
-        return self._draw_rectangle(cx - hw, cy - hh, cx + hw, cy + hh)
-
-    def _draw_circle(self, cx: float, cy: float, radius: float) -> str:
-        self._ensure_sketch_open()
-        factory = self._active_factory
-        factory.CreateClosedCircle(cx, cy, radius)
-        return f"Circle created at ({cx}, {cy}) with radius {radius} mm"
-
-    def _draw_arc(
-        self, cx: float, cy: float, radius: float,
-        start_angle: float, end_angle: float,
-    ) -> str:
-        self._ensure_sketch_open()
-        factory = self._active_factory
-        import math
-        # CATIA CreateArc expects angles in radians
-        start_rad = math.radians(start_angle)
-        end_rad = math.radians(end_angle)
-        factory.CreateArc(cx, cy, radius, start_rad, end_rad)
-        return (
-            f"Arc created at ({cx}, {cy}), radius={radius} mm, "
-            f"from {start_angle}° to {end_angle}°"
-        )
-
-    def _draw_spline(self, points: list[list[float]], closed: bool = False) -> str:
-        self._ensure_sketch_open()
-        factory = self._active_factory
-
-        # Create a spline using control points
-        # CATIA V5 Sketch.OpenEdition() returns a Factory2D
-        # Factory2D.CreateSpline expects an array of 2D points
-        spline_pts = []
-        for pt in points:
-            ctrl_pt = factory.CreatePoint(pt[0], pt[1])
-            spline_pts.append(ctrl_pt)
-
-        spline = factory.CreateSpline(spline_pts)
-
-        if closed and len(points) >= 3:
-            # Close the spline by adding a line from last to first point
-            factory.CreateLine(points[-1][0], points[-1][1], points[0][0], points[0][1])
-
-        pts_str = ", ".join(f"({p[0]}, {p[1]})" for p in points)
-        return f"Spline created through {len(points)} points: {pts_str}" + (
-            " (closed)" if closed else ""
-        )
-
-    def _draw_point(self, x: float, y: float) -> str:
-        self._ensure_sketch_open()
-        factory = self._active_factory
-        factory.CreatePoint(x, y)
-        return f"Point created at ({x}, {y}) mm"
-
-    def _add_constraint(self, args: dict[str, Any]) -> str:
-        self._ensure_sketch_open()
-        sketch = self._active_sketch
-        constraint_type = args["type"]
-        value = args.get("value")
-        idx1 = args.get("geometry_index_1")
-        idx2 = args.get("geometry_index_2")
-
-        constraints = sketch.Constraints
-        geom = sketch.GeometricElements
-
-        # Dimensional constraints (need a geometry reference + value)
-        if constraint_type in ("distance", "radius", "angle"):
-            if value is None:
-                raise ValueError(f"Constraint type '{constraint_type}' requires a 'value' parameter.")
-            if idx1 is None:
-                raise ValueError(f"Constraint type '{constraint_type}' requires 'geometry_index_1'.")
-
-            ref1 = geom.Item(idx1)
-
-            if constraint_type == "distance" and idx2 is not None:
-                ref2 = geom.Item(idx2)
-                cst = constraints.AddBiEltCst(0, ref1, ref2)  # catCstTypeDistance = 0
-                cst.Dimension.Value = value
-            elif constraint_type == "distance":
-                cst = constraints.AddMonoEltCst(0, ref1)  # Length constraint
-                cst.Dimension.Value = value
-            elif constraint_type == "radius":
-                cst = constraints.AddMonoEltCst(1, ref1)  # catCstTypeRadius = 1
-                cst.Dimension.Value = value
-            elif constraint_type == "angle":
-                if idx2 is None:
-                    raise ValueError("Angle constraint requires 'geometry_index_2'.")
-                ref2 = geom.Item(idx2)
-                cst = constraints.AddBiEltCst(2, ref1, ref2)  # catCstTypeAngle = 2
-                cst.Dimension.Value = value
-
-            return f"{constraint_type.capitalize()} constraint added: {value} {'mm' if constraint_type != 'angle' else '°'}"
-
-        # Geometric constraints (no value needed)
-        cst_type_map = {
-            "coincidence": 3,   # catCstTypeOn
-            "tangent": 4,       # catCstTypeTangent
-            "perpendicular": 6, # catCstTypePerpendicular
-            "parallel": 7,      # catCstTypeParallel
-            "horizontal": 8,    # catCstTypeHorizontality
-            "vertical": 9,      # catCstTypeVerticality
-            "fix": 10,          # catCstTypeFix
-        }
-
-        cst_code = cst_type_map.get(constraint_type)
-        if cst_code is None:
-            raise ValueError(f"Unknown constraint type: {constraint_type}")
-
-        if constraint_type in ("horizontal", "vertical", "fix"):
-            if idx1 is None:
-                raise ValueError(f"Constraint '{constraint_type}' requires 'geometry_index_1'.")
-            ref1 = geom.Item(idx1)
-            constraints.AddMonoEltCst(cst_code, ref1)
+    def _create_sketch(self, plane):
+        if self._active_sketch is not None: raise CADFailure('SKETCH_OPEN','Close the current sketch first.')
+        from catia_mcp.reliability import work_body
+        part = self.conn.get_active_part()
+        key = plane.lower()
+        if plane == '@selected_face':
+            sel=self.conn.hso
+            if sel.Count2 != 1: raise ValueError('Select exactly one planar face in CATIA first.')
+            ref=sel.Item2(1).Reference
+            from catia_mcp.tools.measurement import MeasurementTools
+            measurable=self.conn.active_document.GetWorkbench('SPAWorkbench').GetMeasurable(ref)
+            MeasurementTools._out_array(measurable,'GetPlane',9)
         else:
-            if idx1 is None or idx2 is None:
-                raise ValueError(
-                    f"Constraint '{constraint_type}' requires both 'geometry_index_1' and 'geometry_index_2'."
-                )
-            ref1 = geom.Item(idx1)
-            ref2 = geom.Item(idx2)
-            constraints.AddBiEltCst(cst_code, ref1, ref2)
+            support = getattr(part.OriginElements, PLANE_MAP[key]) if key in PLANE_MAP else resolve(self.conn,plane)
+            ref=part.CreateReferenceFromObject(support)
+        body = work_body(self.conn)
+        sketch = body.Sketches.Add(ref)
+        result = self._open(sketch)
+        self._built_by_tools = True
+        result.update(body=body.Name,support=plane)
+        return result
 
-        return f"{constraint_type.capitalize()} constraint added"
+    def _edit_sketch(self,name):
+        if self._active_sketch is not None: raise CADFailure('SKETCH_OPEN','Close the current sketch first.')
+        obj = resolve(self.conn,name)
+        if not hasattr(obj,'OpenEdition'): raise ValueError('Selected object is not a sketch.')
+        self.conn.get_active_part().InWorkObject = obj
+        result = self._open(obj)
+        self._built_by_tools = False  # pre-existing content: dimensioning is unknown
+        return result
 
-    def _get_geometry(self) -> str:
+    def _close_sketch(self):
         self._ensure_sketch_open()
         sketch = self._active_sketch
-        geom = sketch.GeometricElements
+        status = self._status()
+        sketch.CloseEdition()
+        self._active_sketch = self._active_factory = self.conn.editing_sketch = None
+        part = self.conn.get_active_part()
+        try:
+            part.UpdateObject(sketch)
+        except Exception as exc:
+            raise CADFailure('UPDATE_FAILED',str(exc),sketch=sketch.Name)
+        built = getattr(self,'_built_by_tools',False)
+        return {'sketch':sketch.Name,'editing':False,'constraints':status,
+                'fully_dimensioned':True if built else None,
+                'dimensioning_basis':('by construction: every creation tool adds the complete set of driving constraints; '
+                                      'CATIA Automation exposes no DOF count' if built else
+                                      'sketch was reopened with pre-existing content; dimensioning not verified')}
 
-        elements = []
-        for i in range(1, geom.Count + 1):
-            elem = geom.Item(i)
-            info = {
-                "index": i,
-                "name": elem.Name,
-            }
-            # Try to get the geometry type
-            try:
-                info["type"] = elem.GeometricType
-            except Exception:
-                pass
-            elements.append(info)
+    def _element(self, selector):
+        if selector is None: raise ValueError('An element name or index is required.')
+        axis = self._active_sketch.AbsoluteAxis
+        if selector in ('@h','@v','@origin'):
+            return getattr(axis,{'@h':'HorizontalReference','@v':'VerticalReference','@origin':'Origin'}[selector])
+        suffix = None
+        if isinstance(selector,str):
+            for ending in ('start','end','center'):
+                if selector.endswith('.'+ending):
+                    selector,suffix = selector[:-(len(ending)+1)],ending
+                    break
+        geom = self._active_sketch.GeometricElements
+        if isinstance(selector,int): e = geom.Item(selector)
+        else:
+            matches = [x for x in items(geom) if x.Name == selector]
+            if len(matches) != 1: raise ValueError('Geometry name missing or ambiguous: '+str(selector))
+            e = matches[0]
+        if same(e,axis): raise ValueError('Select @h, @v or @origin instead of the axis container.')
+        return getattr(e,{'start':'StartPoint','end':'EndPoint','center':'CenterPoint'}[suffix]) if suffix else e
 
-        if not elements:
-            return "No geometry elements in the active sketch"
-        return json.dumps(elements, indent=2)
+    def _constraint(self, typ, e1, e2=None, value=None):
+        codes = {'fix':0,'distance':1,'coincidence':2,'tangent':4,'length':5,'angle':6,'parallel':8,'horizontal':10,'perpendicular':11,'vertical':13,'radius':14,'midpoint':16}
+        if typ == 'distance' and e2 is None: typ = 'length'
+        dimensional = typ in ('distance','length','angle','radius')
+        if dimensional and (value is None or not math.isfinite(value) or value < 0):
+            raise ValueError('A finite nonnegative dimensional value is required.')
+        if typ in ('distance','angle','coincidence','tangent','parallel','perpendicular','midpoint') and e2 is None:
+            raise ValueError('This constraint needs two geometry elements.')
+        if typ in ('fix','length','horizontal','vertical','radius') and e2 is not None:
+            raise ValueError('This constraint accepts exactly one element.')
+        part = self.conn.get_active_part()
+        refs = [part.CreateReferenceFromObject(e1)]
+        if e2 is not None: refs.append(part.CreateReferenceFromObject(e2))
+        constraints = self._active_sketch.Constraints
+        c = constraints.AddMonoEltCst(codes[typ],*refs) if len(refs)==1 else constraints.AddBiEltCst(codes[typ],*refs)
+        if dimensional:
+            c.Mode = 0  # catCstModeDrivingDimension
+            c.Dimension.Value = value
+        return c
+
+    def _position_axis(self, point, coordinate, which):
+        """Dimension a single coordinate: which='x' measures to the V axis, 'y' to the H axis."""
+        axis = '@v' if which == 'x' else '@h'
+        if abs(coordinate) < 1e-9:
+            self._constraint('coincidence',point,self._element(axis))
+        else:
+            self._constraint('distance',point,self._element(axis),abs(coordinate))
+
+    def _position(self, point, x, y):
+        # Distances retain the initial side of the axis. Zero distances use coincidence.
+        for coordinate,axis in ((x,'@v'),(y,'@h')):
+            if abs(coordinate) < 1e-9:
+                self._constraint('coincidence',point,self._element(axis))
+            else:
+                self._constraint('distance',point,self._element(axis),abs(coordinate))
+
+    def _status(self):
+        self._active_sketch.Evaluate()
+        result = {'sketch':self._active_sketch.Name,'dof':None,'determination':'unknown',
+                  'note':'Automation does not expose a verified full-sketch DOF count here; satisfied constraints alone do not prove full constraint.', 'constraints':[]}
+        for c in items(self._active_sketch.Constraints):
+            entry = {'name':c.Name,'status_code':int(c.Status)}
+            try: entry['type_code']=int(c.Type)
+            except Exception: pass
+            try: entry['value']=c.Dimension.Value
+            except Exception: pass
+            result['constraints'].append(entry)
+        result['all_constraints_satisfied'] = all(c['status_code']==0 for c in result['constraints'])
+        return result
+
+    def _created(self,objects):
+        status = self._status()
+        if not status['all_constraints_satisfied']:
+            raise CADFailure('CONSTRAINTS_UNSATISFIED','Geometry exists but some constraints are unresolved. Inspect before retrying.', elements=[o.Name for o in objects],status=status)
+        return {'sketch':self._active_sketch.Name,'elements':[o.Name for o in objects],'constraints':status}
+
+    def _slot(self,a):
+        cx,cy,length,width = [a[k] for k in ('cx','cy','length','width')]
+        if width <= 0 or length <= width: raise ValueError('Require length > width > 0.')
+        f=self._active_factory; r=width/2; d=(length-width)/2
+        top=f.CreateLine(cx-d,cy+r,cx+d,cy+r)
+        right=f.CreateCircle(cx+d,cy,r,-math.pi/2,math.pi/2)
+        bottom=f.CreateLine(cx+d,cy-r,cx-d,cy-r)
+        left=f.CreateCircle(cx-d,cy,r,math.pi/2,3*math.pi/2)
+        for p,q in ((top.EndPoint,right.EndPoint),(right.StartPoint,bottom.StartPoint),(bottom.EndPoint,left.EndPoint),(left.StartPoint,top.StartPoint)):
+            self._constraint('coincidence',p,q)
+        for p,q in ((top,right),(right,bottom),(bottom,left),(left,top)):
+            self._constraint('tangent',p,q)
+        self._constraint('horizontal',top)
+        self._constraint('parallel',top,bottom)
+        self._constraint('length',top,value=length-width)
+        self._constraint('radius',right,value=r)
+        self._position(top.StartPoint,cx-d,cy+r)
+        return self._created([top,right,bottom,left])

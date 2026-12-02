@@ -159,15 +159,16 @@ class DocumentTools:
         self.conn.ensure_connected()
         docs = self.conn.documents
         doc = docs.Add("Part")
-        rename_note = ""
+        self.conn.target_body = self.conn.target_document = None
+        self.conn.editing_sketch = None
         if name:
-            try:
-                doc.Part.Name = name
-            except Exception as e:
-                rename_note = f" (rename to '{name}' not supported by this CATIA version: {e})"
-        part_name = doc.Part.Name
-        self.conn.refresh_display()
-        return f"Created new Part document: '{part_name}'{rename_note}"
+            doc.Product.PartNumber = name
+        doc.Part.InWorkObject = doc.Part.MainBody
+        from catia_mcp.reliability import same, CADFailure
+        if not same(doc.Part.InWorkObject, doc.Part.MainBody):
+            raise CADFailure('CONTEXT_SWITCH_FAILED', 'New part main body was not activated.')
+        return json.dumps({'document':doc.Name,'part_number':doc.Product.PartNumber,
+                           'main_body':doc.Part.MainBody.Name,'in_work_object':doc.Part.InWorkObject.Name})
 
     def _new_product(self, name: str | None = None) -> str:
         self.conn.ensure_connected()
@@ -250,6 +251,8 @@ class DocumentTools:
             part = doc.Part
             info["type"] = "CATPart"
             info["part_name"] = part.Name
+            from catia_mcp.reliability import context, com_type
+            info["context"] = context(self.conn)
 
             # List bodies
             bodies = part.Bodies
@@ -258,7 +261,9 @@ class DocumentTools:
                 body = bodies.Item(i)
                 shapes = []
                 for j in range(1, body.Shapes.Count + 1):
-                    shapes.append(body.Shapes.Item(j).Name)
+                    shape=body.Shapes.Item(j)
+                    from catia_mcp.tools.part_design import PartDesignTools
+                    shapes.append({"name":shape.Name,"type":com_type(shape),"details":PartDesignTools(self.conn)._feature_details(shape)})
                 body_list.append({
                     "name": body.Name,
                     "features": shapes,

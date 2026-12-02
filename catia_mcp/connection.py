@@ -30,6 +30,9 @@ class CATIAConnection:
     def __init__(self) -> None:
         self.app: Any | None = None
         self._initialized_com = False
+        self.target_body = None
+        self.target_document = None
+        self.editing_sketch = None
 
     @property
     def is_connected(self) -> bool:
@@ -89,6 +92,7 @@ class CATIAConnection:
 
     def disconnect(self) -> str:
         """Disconnect from CATIA V5 (does not close CATIA)."""
+        self.target_body = self.target_document = self.editing_sketch = None
         if self.app is not None:
             self.app = None
         if self._initialized_com:
@@ -176,7 +180,11 @@ class CATIAConnection:
     def get_active_part_body(self) -> Any:
         """Get the main PartBody from the active Part document."""
         part = self.get_active_part()
-        return part.MainBody
+        if self.target_document is not None:
+            from catia_mcp.reliability import same, CADFailure
+            if not same(self.target_document, self.active_document):
+                raise CADFailure("STALE_HANDLE", "Selected body belongs to another document.")
+        return self.target_body if self.target_body is not None else part.MainBody
 
     def get_origin_elements(self) -> dict[str, Any]:
         """Get the origin planes (XY, YZ, ZX) from the active Part."""

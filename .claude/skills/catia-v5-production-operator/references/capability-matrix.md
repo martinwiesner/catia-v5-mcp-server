@@ -34,9 +34,9 @@ If the active server provides a newer explicit capability contract, reclassify o
 | `catia_sketch_rectangle` | `SUPPORTED_WITH_VERIFICATION` | Verify the resulting 3D dimensions rather than relying on sketch creation text. |
 | `catia_sketch_centered_rectangle` | `SUPPORTED_WITH_VERIFICATION` | Same requirement as rectangle. |
 | `catia_sketch_circle` | `SUPPORTED_WITH_VERIFICATION` | Require positive radius and verify downstream geometry. |
-| `catia_sketch_arc` | `CONDITIONAL` | Verify orientation when it matters. |
-| `catia_sketch_spline` | `CONDITIONAL` | Verify closure semantics if used for a closed profile. |
-| `catia_sketch_point` | `SUPPORTED_WITH_VERIFICATION` | Valid only where the consuming feature supports it. |
+| `catia_sketch_arc` | `SUPPORTED_WITH_VERIFICATION` | Live validated 03.10.2026: counterclockwise from +X; created fully dimensioned (center, radius, one coordinate each of start/end point). |
+| `catia_sketch_spline` | `SUPPORTED_WITH_VERIFICATION` | Live validated: the curve passes through the points; every point is dimensioned; `closed` adds a straight closing line with coincident end points. |
+| `catia_sketch_point` | `SUPPORTED_WITH_VERIFICATION` | Positioned by two driving dimensions. Valid only where the consuming feature supports it. |
 | `catia_sketch_constraint` | `CONDITIONAL` | Geometry indices are ephemeral; refresh immediately before use. |
 | `catia_sketch_get_geometry` | `SUPPORTED_WITH_VERIFICATION` | Treat returned indices as current-observation data. |
 
@@ -48,17 +48,18 @@ If the active server provides a newer explicit capability contract, reclassify o
 | `catia_pocket` | `CONDITIONAL` | Verify non-zero volume decrease; direction/support can produce a no-effect result. |
 | `catia_shaft` | `CONDITIONAL` | Requires valid revolution-axis semantics; verify volume and bbox. |
 | `catia_groove` | `CONDITIONAL` | Verify non-zero volume decrease and intended revolution result. |
-| `catia_hole` | `CONDITIONAL` for simple holes; `UNSUPPORTED_EXACT` for advertised specialized hole types in baseline | Baseline implementation does not implement all advertised `type` semantics. Never downgrade specialized intent silently. |
-| `catia_rect_pattern` | `CONDITIONAL` | Direction/reference semantics are implicit in baseline; verify instance/material effect. |
-| `catia_circ_pattern` | `CONDITIONAL` | Axis semantics are implicit in baseline; verify quantitatively. |
-| `catia_mirror` | `UNSUPPORTED_EXACT` for feature-specific intent | Baseline implementation does not establish deterministic feature-specific mirroring. |
-| `catia_fillet` | `UNSUPPORTED_EXACT` for edge-specific intent | Baseline `edge_name` is not a verified exact BRep target contract. |
-| `catia_chamfer` | `UNSUPPORTED_EXACT` for edge-specific intent | Same exact-target limitation as fillet. |
-| `catia_shell` | `UNSUPPORTED_EXACT` for requested face removal | Baseline face-name lookup is not a reliable BRep face resolver. |
-| `catia_draft` | `UNSUPPORTED_EXACT` for requested face | Baseline advertised face selection is not a verified exact-target contract. |
+| `catia_hole` | `SUPPORTED_WITH_VERIFICATION` for simple holes; counterbore, countersink, tapered and threaded are rejected | Live validated 03.10.2026 (volume = pi*r^2*depth). Position from `position` or a one-point sketch; the support face is the planar face containing the position. |
+| `catia_rect_pattern` | `SUPPORTED_WITH_VERIFICATION` | Live validated for X/Y directions (3x2 pocket pattern gives 6 instances). Directions are explicit world axes; no effect on volume raises `FEATURE_NO_EFFECT`. |
+| `catia_circ_pattern` | `SUPPORTED_WITH_VERIFICATION` | Live validated for axis z (4 instances). Axis is explicit; x and y use the same mechanism but are not yet live validated. |
+| `catia_mirror` | `SUPPORTED_WITH_VERIFICATION` for whole-solid mirroring; `feature_name` is rejected | CATIA mirrors the whole solid built so far (live validated). |
+| `catia_fillet` | `SUPPORTED_WITH_VERIFICATION` | Live validated 03.10.2026 (R5 on one edge removes 321.9 mm3 = (r^2 - pi r^2/4) * length). Edges are selected explicitly from `catia_list_edges` (positional, current geometry only), by `edge_at` center or `all_edges`; no default target. |
+| `catia_chamfer` | `SUPPORTED_WITH_VERIFICATION` | Live validated (3 mm x 45 deg on one edge removes 270 mm3). Same explicit edge selection as fillet. |
+| `catia_shell` | `SUPPORTED_WITH_VERIFICATION` | Live validated (3 mm wall, open top face leaves 52 188 mm3 of 240 000). At least one face to remove is required; faces come from `catia_list_faces`, `faces_at` or `face_name`. |
+| `catia_draft` | `SUPPORTED_WITH_VERIFICATION` for one face per call | Live validated with a planar neutral face perpendicular to the pulling axis (default: the lowest such face). |
 | `catia_thickness` | `UNSUPPORTED_EXACT` for requested face | Same exact-target limitation. |
 | `catia_list_features` | `SUPPORTED_WITH_VERIFICATION` | Structural evidence only; not proof of geometric effect. |
-| `catia_list_edges` | `CONDITIONAL` | Returned names/indices are not durable topology identifiers. |
+| `catia_list_edges` | `CONDITIONAL` | Returns name, center and length. Names are positional for the current geometry, not durable identifiers; list again after every feature. |
+| `catia_list_faces` | `CONDITIONAL` | Returns name, center and area. Same positional-name limitation. |
 
 ## Measurement and parameters
 
@@ -66,7 +67,7 @@ If the active server provides a newer explicit capability contract, reclassify o
 |---|---|---|
 | `catia_measure_distance` | `CONDITIONAL` | Display-name lookup may be ambiguous or localized. |
 | `catia_get_inertia` | `SUPPORTED_WITH_VERIFICATION` | Strong evidence for volume/area/COG where available. |
-| `catia_get_bounding_box` | `CONDITIONAL` | Missing/partial ByRef output is a failure, not zero geometry. |
+| `catia_get_bounding_box` | `SUPPORTED_WITH_VERIFICATION` | Live validated 03.10.2026 on a 100 x 60 x 40 block. Creates temporary construction geometry. |
 | `catia_get_parameters` | `SUPPORTED_WITH_VERIFICATION` | Filter to reduce ambiguity. |
 | `catia_set_parameter` | `CONDITIONAL` | Record the old value externally; baseline server has no verified journal recovery. |
 | `catia_update_part` | `SUPPORTED_WITH_VERIFICATION` | Necessary but not sufficient for design correctness. |

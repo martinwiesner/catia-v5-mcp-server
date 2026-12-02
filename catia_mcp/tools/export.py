@@ -68,8 +68,8 @@ class ExportTools:
                 "name": "catia_screenshot",
                 "description": (
                     "Capture a screenshot of the current 3D view and save as image file. "
-                    "Supports JPG, BMP, TIFF (CATIA V5 cannot capture PNG; a .png path "
-                    "is saved as .jpg instead)."
+                    "Captures BMP internally and converts to PNG/JPG/BMP/TIFF; "
+                    "output is resized with padding to requested dimensions."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -176,26 +176,35 @@ class ExportTools:
 
         return f"Exported to {file_path}{size_info} (format: {fmt_key.upper()})"
 
-    def _screenshot(self, file_path: str, width: int = 1920, height: int = 1080) -> str:
-        self.conn.ensure_connected()
-
-        # Ensure output directory exists
-        output_dir = os.path.dirname(file_path)
-        if output_dir and not os.path.exists(output_dir):
-            os.makedirs(output_dir, exist_ok=True)
-
-        # CatCaptureFormat: 2 = TIFF, 4 = BMP, 5 = JPEG (no PNG in CATIA V5)
-        capture_formats = {".jpg": 5, ".jpeg": 5, ".bmp": 4, ".tif": 2, ".tiff": 2}
-        ext = os.path.splitext(file_path)[1].lower()
-        capture_format = capture_formats.get(ext)
-        if capture_format is None:
-            file_path = os.path.splitext(file_path)[0] + ".jpg"
-            capture_format = 5
-
-        viewer = self.conn.active_window.ActiveViewer
-        viewer.CaptureToFile(capture_format, file_path)
-
-        return f"Screenshot saved to {file_path} ({width}x{height})"
+    def _screenshot(self,file_path,width=1920,height=1080):
+        import tempfile
+        from PIL import Image, ImageOps
+        from catia_mcp.reliability import CADFailure
+        if not 1 <= width <= 8192 or not 1 <= height <= 8192: raise ValueError('Image dimensions must be between 1 and 8192 pixels.')
+        file_path=os.path.abspath(os.path.expanduser(file_path))
+        os.makedirs(os.path.dirname(file_path),exist_ok=True)
+        ext=os.path.splitext(file_path)[1].lower()
+        if ext not in ('.png','.jpg','.jpeg','.bmp','.tif','.tiff'):
+            raise ValueError('Use PNG, JPG, BMP or TIFF.')
+        # Fresh temporary capture prevents a stale pre-existing target masquerading as success.
+        fd,capture=tempfile.mkstemp(suffix='.bmp',dir=os.path.dirname(file_path)); os.close(fd); os.unlink(capture)
+        try:
+            self.conn.active_document.Activate()
+            self.conn.app.Visible=True
+            self.conn.active_window.ActiveViewer.CaptureToFile(4,capture)
+            if not os.path.isfile(capture) or os.path.getsize(capture)==0:
+                raise CADFailure('CAPTURE_FAILED','CATIA did not create a nonempty screenshot.')
+            with Image.open(capture) as img:
+                img.load()
+                native=list(img.size)
+                fitted=ImageOps.pad(img.convert('RGB'),(width,height),color='white')
+                fitted.save(file_path)
+            with Image.open(file_path) as check:
+                check.verify()
+            return {'file_path':file_path,'width':width,'height':height,'native_size':native,
+                    'resized_with_padding':True,'bytes':os.path.getsize(file_path)}
+        finally:
+            if os.path.exists(capture): os.unlink(capture)
 
     def _set_view(self, view: str) -> str:
         self.conn.ensure_connected()

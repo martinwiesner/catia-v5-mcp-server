@@ -1,0 +1,37 @@
+test_circle_radius_driving (test_reliability.ReliabilityTests.test_circle_radius_driving) ... ok
+test_constraint_failure_not_reported_success (test_reliability.ReliabilityTests.test_constraint_failure_not_reported_success) ... ok
+test_constraints_use_correct_enum_and_references (test_reliability.ReliabilityTests.test_constraints_use_correct_enum_and_references) ... ok
+test_default_rectangle_has_dimensions_and_coincidences (test_reliability.ReliabilityTests.test_default_rectangle_has_dimensions_and_coincidences) ... ok
+test_duplicate_names_rejected (test_reliability.ReliabilityTests.test_duplicate_names_rejected) ... ok
+test_failed_context_switch (test_reliability.ReliabilityTests.test_failed_context_switch) ... ok
+test_inertia_units_and_document_workbench (test_reliability.ReliabilityTests.test_inertia_units_and_document_workbench) ... ok
+test_invalid_rectangle_creates_nothing (test_reliability.ReliabilityTests.test_invalid_rectangle_creates_nothing) ... ok
+test_main_body_switch_independent_of_name (test_reliability.ReliabilityTests.test_main_body_switch_independent_of_name) ... ok
+test_no_effect_and_wrong_effect (test_reliability.ReliabilityTests.test_no_effect_and_wrong_effect) ... ok
+test_no_fabricated_bbox (test_reliability.ReliabilityTests.test_no_fabricated_bbox) ... ok
+test_no_features_while_sketch_open (test_reliability.ReliabilityTests.test_no_features_while_sketch_open) ... ok
+test_pocket_two_sided_limit (test_reliability.ReliabilityTests.test_pocket_two_sided_limit) ... ok
+test_schema_names_unique_and_required_declared (test_reliability.ReliabilityTests.test_schema_names_unique_and_required_declared) ... ok
+test_screenshot_actual_dimensions (test_reliability.ReliabilityTests.test_screenshot_actual_dimensions) ... ok
+test_screenshot_no_file_fails_even_if_old_output_exists (test_reliability.ReliabilityTests.test_screenshot_no_file_fails_even_if_old_output_exists) ... ok
+test_script_disabled_by_default (test_reliability.ReliabilityTests.test_script_disabled_by_default) ... ok
+test_stale_body_rejected (test_reliability.ReliabilityTests.test_stale_body_rejected) ... ok
+test_symmetric_pad_halves_total_height (test_reliability.ReliabilityTests.test_symmetric_pad_halves_total_height) ... ok
+test_unconstrained_rectangle_opt_out (test_reliability.ReliabilityTests.test_unconstrained_rectangle_opt_out) ... ok
+test_update_failure_not_success (test_reliability.ReliabilityTests.test_update_failure_not_success) ... ok
+test_serialized_single_thread (test_reliability.WorkerTests.test_serialized_single_thread) ... ok
+test_timeout_blocks_followup (test_reliability.WorkerTests.test_timeout_blocks_followup) ... ok
+test_centered_rectangle_preserves_center_constraint (test_reliability.AdditionalReviewTests.test_centered_rectangle_preserves_center_constraint) ... ok
+test_existing_radius_can_be_changed_without_duplicate_constraint (test_reliability.AdditionalReviewTests.test_existing_radius_can_be_changed_without_duplicate_constraint) ... ok
+test_bbox_extrema_and_cleanup (test_reliability.AdditionalReviewTests.test_bbox_extrema_and_cleanup) ... ok
+test_bbox_cleanup_failure_is_not_success (test_reliability.AdditionalReviewTests.test_bbox_cleanup_failure_is_not_success) ... ok
+test_parameter_recovery_on_update_failure (test_reliability.AdditionalReviewTests.test_parameter_recovery_on_update_failure) ... ok
+test_script_requires_independent_approval (test_reliability.AdditionalReviewTests.test_script_requires_independent_approval) ... ok
+test_new_part_sets_product_partnumber_and_main_body (test_reliability.AdditionalReviewTests.test_new_part_sets_product_partnumber_and_main_body) ... ok
+test_create_sketch_switches_work_body_and_reports_name (test_reliability.AdditionalReviewTests.test_create_sketch_switches_work_body_and_reports_name) ... ok
+test_shaft_defines_axis_before_feature_creation (test_reliability.AdditionalReviewTests.test_shaft_defines_axis_before_feature_creation) ... ok
+
+----------------------------------------------------------------------
+Ran 32 tests in 0.093s
+
+OK

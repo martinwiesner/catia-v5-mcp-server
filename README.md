@@ -1,3 +1,7 @@
+# Experimentelle Überarbeitung 0.2.1
+
+**Zuerst [START_HIER.md](START_HIER.md) lesen.** Die folgenden Abschnitte stammen aus dem Ursprungsprojekt und beschreiben teilweise dessen alte Version. Maßgeblich für diese Testversion sind START_HIER.md, AENDERUNGEN.md und TESTPROMPTS.md.
+
 # CATIA V5 MCP Server
 
 > Connect Claude AI to Dassault Systemes CATIA V5 via the Model Context Protocol (MCP).
@@ -198,24 +202,25 @@ CATIA V5 Application
 | `catia_sketch_constraint` | Add dimensional/geometric constraint |
 | `catia_sketch_get_geometry` | List sketch geometry elements |
 
-### Part Design Tools (15)
+### Part Design Tools (16)
 | Tool | Description |
 |------|-------------|
 | `catia_pad` | Pad (extrusion) |
 | `catia_pocket` | Pocket (cut extrusion) |
 | `catia_shaft` | Shaft (revolution) |
 | `catia_groove` | Groove (revolution cut) |
-| `catia_fillet` | Fillet (edge rounding) |
-| `catia_chamfer` | Chamfer (edge bevel) |
-| `catia_hole` | Hole (simple, counterbored, countersunk) |
-| `catia_rect_pattern` | Rectangular pattern |
-| `catia_circ_pattern` | Circular pattern |
-| `catia_mirror` | Mirror about a plane |
-| `catia_shell` | Shell (hollow out) |
-| `catia_draft` | Draft angle |
+| `catia_fillet` | Fillet of explicitly selected edges (`edge_name`/`edge_names`/`edge_at`/`all_edges`) |
+| `catia_chamfer` | Chamfer of explicitly selected edges (length + angle) |
+| `catia_hole` | Simple flat-bottom hole at `position` or a sketch point (no counterbore/countersink/thread) |
+| `catia_rect_pattern` | Rectangular pattern along world axes (`direction1/2`, `reverse1/2`) |
+| `catia_circ_pattern` | Circular pattern around a world axis through the origin (`axis`) |
+| `catia_mirror` | Mirror the whole solid about an origin plane |
+| `catia_shell` | Shell; faces to remove are selected explicitly |
+| `catia_draft` | Draft angle on one explicitly selected face |
 | `catia_thickness` | Thickness offset |
 | `catia_list_features` | List features in body |
-| `catia_list_edges` | List edges for fillet/chamfer |
+| `catia_list_edges` | List edges (name, center, length) for fillet/chamfer |
+| `catia_list_faces` | List faces (name, center, area) for shell/draft/hole |
 
 ### Generative Shape Design Tools (24)
 | Tool | Description |

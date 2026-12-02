@@ -1,2 +1,4 @@
-mcp>=1.0.0,<2
-pywin32>=306
+mcp>=1.12.0,<2
+pywin32>=306; sys_platform == "win32"
+Pillow>=10.0
+jsonschema>=4.20
